@@ -1,0 +1,121 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.integrate import odeint
+
+# Parámetros del sistema de la catapulta
+masa_proyectil = 0.05  # kg, masa del proyectil
+constante_resorte = 200  # N/m, constante del resorte
+delta_x = 0.20  # m, deformación del resorte
+eficiencia = 0.85  # eficiencia de transferencia de energía
+densidad_aire = 1.225  # kg/m³, densidad del aire
+coeficiente_arrastre = 0.47  # coeficiente de arrastre
+gravedad = 9.81  # m/s², aceleración debido a la gravedad
+area_frontal = 0.01  # m², área frontal del proyectil (asumida para el cálculo de arrastre)
+
+# Cálculo de la velocidad inicial del proyectil
+# Energía almacenada en el resorte: (1/2) * k * (Δx)^2
+energia_almacenada = 0.5 * constante_resorte * delta_x**2
+# Energía transferida al proyectil: η * energía almacenada
+energia_transferida = eficiencia * energia_almacenada
+# Velocidad inicial: sqrt(2 * energía_transferida / masa_proyectil)
+velocidad_inicial = np.sqrt(2 * energia_transferida / masa_proyectil)
+
+print(f"Velocidad inicial del proyectil: {velocidad_inicial:.2f} m/s")
+
+# Función para calcular el alcance sin resistencia del aire (fórmula analítica)
+def alcance_sin_resistencia(angulo_grados):
+    angulo_radianes = np.radians(angulo_grados)
+    # Alcance = (v0^2 / g) * sin(2θ)
+    return (velocidad_inicial**2 / gravedad) * np.sin(2 * angulo_radianes)
+
+# Definición de las ecuaciones de movimiento con resistencia del aire (ODE)
+def ecuaciones_movimiento(estado, t):
+    x, y, vx, vy = estado
+    velocidad_magnitud = np.sqrt(vx**2 + vy**2)
+    if velocidad_magnitud == 0:
+        aceleracion_x = 0
+        aceleracion_y = -gravedad
+    else:
+        # Factor de arrastre: (1/2) * Cd * ρ * A / m
+        factor_arrastre = 0.5 * coeficiente_arrastre * densidad_aire * area_frontal / masa_proyectil
+        # Aceleración en x: -factor_arrastre * v * vx
+        aceleracion_x = -factor_arrastre * velocidad_magnitud * vx
+        # Aceleración en y: -g - factor_arrastre * v * vy
+        aceleracion_y = -gravedad - factor_arrastre * velocidad_magnitud * vy
+    return [vx, vy, aceleracion_x, aceleracion_y]
+
+# Función para calcular el alcance con resistencia del aire (integración numérica)
+def alcance_con_resistencia(angulo_grados):
+    angulo_radianes = np.radians(angulo_grados)
+    # Componentes iniciales de velocidad
+    vx_inicial = velocidad_inicial * np.cos(angulo_radianes)
+    vy_inicial = velocidad_inicial * np.sin(angulo_radianes)
+    estado_inicial = [0, 0, vx_inicial, vy_inicial]  # [x, y, vx, vy]
+    
+    # Tiempo de simulación (suficiente para que el proyectil caiga)
+    tiempo = np.linspace(0, 10, 1000)
+    # Resolver las ODE
+    solucion = odeint(ecuaciones_movimiento, estado_inicial, tiempo)
+    
+    # Encontrar el índice donde y < 0 (impacto con el suelo, estrictamente por debajo)
+    indices_impacto = np.where(solucion[:, 1] < 0)[0]
+    if len(indices_impacto) == 0:
+        # Si no impacta en el tiempo simulado, devolver el último x
+        return solucion[-1, 0]
+    indice = indices_impacto[0]
+    # Interpolación lineal para encontrar x cuando y=0
+    y_previo = solucion[indice - 1, 1]
+    y_actual = solucion[indice, 1]
+    x_previo = solucion[indice - 1, 0]
+    x_actual = solucion[indice, 0]
+    if y_actual == y_previo:
+        return x_actual
+    fraccion = -y_previo / (y_actual - y_previo)
+    return x_previo + fraccion * (x_actual - x_previo)
+
+# Rango de ángulos a evaluar (0° a 90° en pasos de 1°)
+angulos = np.arange(0, 91, 1)
+
+# Calcular alcances para cada ángulo
+alcances_sin_resistencia = [alcance_sin_resistencia(ang) for ang in angulos]
+alcances_con_resistencia = [alcance_con_resistencia(ang) for ang in angulos]
+
+# Encontrar el máximo alcance y el ángulo correspondiente usando cálculo de derivadas numéricas (gradiente)
+# Para sin resistencia: derivada de R(θ) = d/dθ [(v0^2/g) sin(2θ)] = (2 v0^2/g) cos(2θ)
+# Encontrar donde la derivada es cero (θ=45° analíticamente, pero verificamos numéricamente)
+derivada_sin = np.gradient(alcances_sin_resistencia, angulos)
+indice_max_sin = np.argmax(alcances_sin_resistencia)  # Máximo directo
+angulo_max_sin = angulos[indice_max_sin]
+alcance_max_sin = alcances_sin_resistencia[indice_max_sin]
+
+# Para con resistencia: usar gradiente numérico para encontrar donde dR/dθ ≈ 0
+derivada_con = np.gradient(alcances_con_resistencia, angulos)
+# Encontrar el índice donde la derivada cambia de positiva a negativa (máximo)
+cambio_signo = np.where(np.diff(np.sign(derivada_con)) < 0)[0]
+if len(cambio_signo) > 0:
+    indice_max_con = cambio_signo[0] + 1  # Ajuste por diff
+else:
+    indice_max_con = np.argmax(alcances_con_resistencia)  # Fallback
+angulo_max_con = angulos[indice_max_con]
+alcance_max_con = alcances_con_resistencia[indice_max_con]
+
+# Imprimir resultados
+print(f"Sin resistencia del aire:")
+print(f"  Máximo alcance: {alcance_max_sin:.2f} m")
+print(f"  Ángulo óptimo: {angulo_max_sin}°")
+print(f"Con resistencia del aire:")
+print(f"  Máximo alcance: {alcance_max_con:.2f} m")
+print(f"  Ángulo óptimo: {angulo_max_con}°")
+
+# Graficar los alcances vs ángulo
+plt.figure(figsize=(10, 6))
+plt.plot(angulos, alcances_sin_resistencia, label='Sin resistencia del aire', color='blue')
+plt.plot(angulos, alcances_con_resistencia, label='Con resistencia del aire', color='red')
+plt.scatter([angulo_max_sin], [alcance_max_sin], color='blue', marker='o', s=100, label=f'Máx sin resistencia ({angulo_max_sin}°)')
+plt.scatter([angulo_max_con], [alcance_max_con], color='red', marker='o', s=100, label=f'Máx con resistencia ({angulo_max_con}°)')
+plt.xlabel('Ángulo de lanzamiento (grados)')
+plt.ylabel('Alcance (m)')
+plt.title('Alcance del proyectil de la catapulta vs Ángulo de lanzamiento')
+plt.legend()
+plt.grid(True)
+plt.show()
